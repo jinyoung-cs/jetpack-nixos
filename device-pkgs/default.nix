@@ -141,7 +141,9 @@ let
       inherit lib l4tAtLeast;
       inherit (nvidia-jetpack) flash-tools socFamily;
       flashCommands = ''
-        ./flash.sh --no-flash --read-info "$@" ${toString cfg.flashScriptOverrides.flashArgs}
+        ${lib.optionalString (cfg.firmware.secureBoot.pkcFile != null) (cfg.firmware.secureBoot.preSignCommands buildPackages)}
+        # flash.sh exits nonzero parsing chip_info.bin after it has written readinfocmd.txt.
+        ./flash.sh --no-flash --no-root-check --read-info "$@" ${toString cfg.flashScriptOverrides.flashArgs} || true
         cd bootloader
         sed -n '/^\.\/tegraflash\.py/{s/; *reboot recovery//;p}' readinfocmd.txt > applet.sh
         bash ./applet.sh
@@ -158,11 +160,12 @@ let
       name = "initrd-flash-${cfg.name}";
       text = import ./initrdflash-script.nix { inherit mkRcmBootScript config flashInitrd lib l4tMajorMinorPatchVersion writeText deviceTree tio expect; } + lib.optionalString (chipId == "0x26") ''
         # A Thor put in recovery at power-on returns to recovery on the flash kernel's warm reboot.
-        sleep 20
-        if lsusb -d 0955:7026 >/dev/null; then
-          echo "Device came back in recovery mode; coldbooting it"
-          ${lib.getExe coldbootScript} "$@"
-        fi
+        for _ in $(seq 30); do
+          if grep -qsx 7026 /sys/bus/usb/devices/*/idProduct; then
+            exec ${lib.getExe coldbootScript} "$@"
+          fi
+          sleep 1
+        done
       '';
       meta.platforms = [ "x86_64-linux" ];
     };
